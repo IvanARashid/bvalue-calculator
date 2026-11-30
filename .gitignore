@@ -184,4 +184,4 @@ cython_debug/
 gradient-arrays/
 
 # Ignore legacy functions
-waveforms.py
+dMRItools/waveforms.py
