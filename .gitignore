@@ -181,6 +181,7 @@ cython_debug/
 .cursorindexingignore
 
 # Ignored folders
+.vscode/
 gradient-arrays/
 
 # Ignore legacy functions
