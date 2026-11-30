@@ -45,8 +45,7 @@ class SequenceSet:
     Attributes:
         dt: dwell time in seconds (uniform).
         names: label of every waveform.
-        gwf: array (n_waveforms, n_samples, 3) in T/m, axes ordered as the user's x, y, z
-            (for the Philips demo files: M, P, S).
+        gwf: array (n_waveforms, n_samples, 3) in T/m, axes ordered as x, y, z.
         rf: optional array (n_samples,) marker, 1 before and -1 after the 180 pulse.
     """
     dt: float
@@ -67,18 +66,18 @@ class SequenceSet:
         return self.gwf[key]
 
 
-def find_axis_columns(columns, suffixes=("M", "P", "S"), sep="_"):
+def find_axis_columns(columns):
     """Group CSV columns into waveforms by a common prefix and an axis suffix.
 
-    E.g. ``b500_dir1_M, b500_dir1_P, b500_dir1_S`` -> ``{'b500_dir1': (colM, colP, colS)}``.
-    Only prefixes for which all suffixes exist are returned, in the order of appearance.
+    E.g. ``b500_dir1_X, b500_dir1_Y, b500_dir1_Z`` -> ``{'b500_dir1': (colX, colY, colZ)}``.
+    Only prefixes for which all three suffixes exist are returned, in the order of appearance.
     """
     groups = {}
     for c in columns:
-        for k, s in enumerate(suffixes):
-            tail = sep + s
+        for k, s in enumerate(("X", "Y", "Z")):
+            tail = "_" + s
             if str(c).endswith(tail):
-                groups.setdefault(str(c)[: -len(tail)], [None] * len(suffixes))[k] = c
+                groups.setdefault(str(c)[: -len(tail)], [None] * 3)[k] = c
     return {p: tuple(v) for p, v in groups.items() if all(x is not None for x in v)}
 
 
@@ -93,21 +92,21 @@ def _uniform_time_axis(t, values, rtol=1e-3):
 
 
 def load_sequence_csv(path, columns=None, time_col=None, time_unit="us", grad_unit="mT/m",
-                      axis_suffixes=("M", "P", "S"), rf_col=None, select=None, t_start=None,
+                      *, rf_col=None, select=None, t_start=None,
                       t_stop=None):
     """Load gradient waveforms from a CSV file.
 
     Args:
         path: CSV file.
         columns: which waveforms to load. Either
-            * None: auto-group by ``axis_suffixes`` (e.g. ``name_M, name_P, name_S``),
+            * None: auto-group by axis suffix (e.g. ``name_X, name_Y, name_Z``),
             * dict ``{label: (col_x, col_y, col_z)}``,
             * list of ``(col_x, col_y, col_z)`` tuples (the label is the x column name).
+            Selected columns must end in ``_X``, ``_Y``, ``_Z``, respectively.
         time_col: name or index of the time column. None: first column.
         time_unit: unit of the time column ('s', 'ms', 'us'). If the file has no time column
             pass ``time_col=False`` and use ``dt`` via :func:`SequenceSet` afterwards.
         grad_unit: 'T/m', 'mT/m' or 'uT/m'.
-        axis_suffixes: suffixes of the x, y, z channels used by the auto-grouping.
         rf_col: optional column holding the 1 / -1 refocusing marker.
         select: optional list of labels (or a callable label -> bool) to keep after grouping.
         t_start, t_stop: optional crop in seconds. NOTE: crop must keep the excitation; times
@@ -118,14 +117,24 @@ def load_sequence_csv(path, columns=None, time_col=None, time_unit="us", grad_un
     t = df[tcol].to_numpy(float) * _TIME_UNITS[time_unit]
 
     if columns is None:
-        columns = find_axis_columns(df.columns, axis_suffixes)
+        columns = find_axis_columns(df.columns)
     elif not isinstance(columns, dict):
-        columns = {str(c[0]): tuple(c) for c in columns}
+        groups = list(columns)
+        if any(len(c) != 3 for c in groups):
+            raise ValueError("Each waveform must have three columns in _X, _Y, _Z order.")
+        columns = {str(c[0]): tuple(c) for c in groups}
     if select is not None:
         keep = select if callable(select) else (lambda lab, s=set(select): lab in s)
         columns = {k: v for k, v in columns.items() if keep(k)}
     if not columns:
-        raise ValueError("No gradient columns found; pass `columns=` explicitly.")
+        raise ValueError("No gradient columns found; gradient column names must end in "
+                         "_X, _Y, and _Z.")
+    for label, group in columns.items():
+        if (len(group) != 3 or
+                any(not isinstance(c, str) or not c.endswith(suffix)
+                    for c, suffix in zip(group, ("_X", "_Y", "_Z")))):
+            raise ValueError(f"Waveform {label!r} must have columns ending in "
+                             "_X, _Y, _Z, in that order.")
 
     scale = _GRAD_UNITS[grad_unit]
     labels = list(columns)
