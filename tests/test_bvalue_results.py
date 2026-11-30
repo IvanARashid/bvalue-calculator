@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import patch
+import warnings
 
 import numpy as np
 
@@ -31,6 +32,50 @@ class TotalBValueTests(unittest.TestCase):
         timings = bs.Timings(0.0, 0.002, 0.004)
         with self.assertRaisesRegex(TypeError, "gwf_ref"):
             bs.compute_b(gradient, 1e-3, timings=timings, gwf_ref=gradient)
+
+    def test_timing_and_residual_warnings_can_be_adjusted(self):
+        gradient = np.tile([0.01, 0.0, 0.0], (7, 1))
+        timings = bs.Timings(0.0, 0.002, 0.006)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            result = bs.compute_b(gradient, 1e-3, timings=timings)
+        self.assertTrue(any("echo timing differs" in str(w.message) for w in caught))
+        self.assertTrue(any("residual |q|" in str(w.message) for w in caught))
+        self.assertGreater(np.linalg.norm(result.q_end), 100)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            equal_limits = bs.compute_b(
+                gradient, 1e-3, timings=timings,
+                timing_tolerance=abs(timings.te - 2 * timings.t180 + timings.t_exc),
+                q_tolerance=np.linalg.norm(result.q_end))
+        self.assertEqual(len(caught), 0)
+        np.testing.assert_array_equal(result.B, equal_limits.B)
+
+    def test_batch_warnings_identify_waveform(self):
+        gradient = np.tile([0.01, 0.0, 0.0], (7, 1))
+        seq = bs.SequenceSet(1e-3, ["weighted"], gradient[None, :, :])
+        for mode in ("each", "reference"):
+            with self.subTest(mode=mode), warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                bs.compute_b_set(seq, timings_from=mode, t_exc=0.0, t180=0.002, te=0.006)
+                self.assertEqual(len(caught), 2)
+                self.assertTrue(all("weighted" in str(w.message) for w in caught))
+
+    def test_invalid_warning_tolerances_are_rejected(self):
+        gradient = np.zeros((5, 3))
+        timings = bs.Timings(0.0, 0.002, 0.004)
+        for name in ("timing_tolerance", "q_tolerance"):
+            for value in (-1, float("nan"), float("inf")):
+                with self.subTest(name=name, value=value), self.assertRaises(ValueError):
+                    bs.compute_b(gradient, 1e-3, timings=timings, **{name: value})
+
+    def test_echo_search_boundary_warns(self):
+        gradient = np.zeros((7, 3))
+        gradient[:3, 0] = 1e-3
+        gradient[5:, 0] = 1e-3
+        with self.assertWarnsRegex(UserWarning, "window boundary"):
+            timings = bs.detect_timings(gradient, 1e-3, t_exc=0.0, t180=0.002)
+        self.assertEqual(timings.te, 0.005)
 
 
 if __name__ == "__main__":
