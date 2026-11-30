@@ -1,3 +1,7 @@
+# AI declaration
+This b-value calculator was developed with AI assistance, based on the original code
+I wrote for the manuscript cited below. The original code was 100% human for research purposes.
+
 # b-value calculator
 
 Calculate diffusion MRI b-values and b-tensors from sampled gradient waveforms.
