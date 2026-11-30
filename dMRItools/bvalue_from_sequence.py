@@ -1,7 +1,7 @@
 """
 General b-value / b-tensor calculation from arbitrary pulse-sequence gradient arrays.
 
-Implements Eq. (2) of Rashid et al., MRM 2025:
+Implements Eq. (2) of Rashid et al., MRM 2025 (10.1002/mrm.30579):
 
     B = int_0^TE q(t) (x) q(t) dt,   q(t) = gamma * int_0^t g_eff(t') dt'
 
