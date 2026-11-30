@@ -1,0 +1,31 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the following paper."
+title: "b-value calculator"
+license: BSD-3-Clause
+authors:
+  - family-names: Rashid
+    given-names: "Ivan A."
+    orcid: "https://orcid.org/0009-0002-3704-5803"
+preferred-citation:
+  type: article
+  title: "Effect of inaccurate b-values from imaging gradients on intravoxel incoherent motion"
+  authors:
+    - family-names: Rashid
+      given-names: "Ivan A."
+      orcid: "https://orcid.org/0009-0002-3704-5803"
+    - family-names: Szczepankiewicz
+      given-names: Filip
+      orcid: "https://orcid.org/0000-0002-5251-587X"
+    - family-names: Gunnlaugsson
+      given-names: Adalsteinn
+    - family-names: Olsson
+      given-names: "Lars E."
+      orcid: "https://orcid.org/0000-0001-6090-6697"
+    - family-names: Brynolfsson
+      given-names: Patrik
+      orcid: "https://orcid.org/0000-0002-0455-8904"
+  journal: "Magnetic Resonance in Medicine"
+  year: 2025
+  volume: 94
+  issue: 4
+  doi: "10.1002/mrm.30579"

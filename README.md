@@ -1,0 +1,106 @@
+# b-value calculator
+
+Calculate diffusion MRI b-values and b-tensors from sampled gradient waveforms.
+The calculation includes all supplied gradients between spin excitation and the
+echo, including imaging gradients and their cross-terms with diffusion gradients.
+It follows Eq. (2) of the paper cited below:
+
+```
+q(t) = gamma * integral(g_eff(t') dt')
+B    = integral(q(t) outer q(t) dt)
+b    = trace(B)
+```
+
+The effective gradient changes sign at the 180-degree refocusing pulse. The
+input should contain the complete relevant gradient waveform through the echo;
+the calculation cannot include gradients missing from the input.
+
+## Installation
+
+From the repository root, install the Python dependencies:
+
+```sh
+python -m pip install -r requirements.txt
+```
+
+The new calculator uses NumPy and pandas; its optional plotting helper uses
+Matplotlib. SciPy is also included for the older `dMRItools/waveforms.py` tools.
+
+## Calculating from a CSV
+
+Supply a CSV with a time column and three gradient columns per waveform. The
+column names must end in `_X`, `_Y`, and `_Z` for the x, y, and z
+axes, respectively. For example, with a matching imaging-only b0 waveform:
+
+```python
+from dMRItools import bvalue_from_sequence as bs
+
+seq = bs.load_sequence_csv(
+    "path/to/gradient_waveforms.csv",
+    time_col="t_us",
+    time_unit="us",
+    grad_unit="mT/m",
+)
+results = bs.compute_b_set(seq, reference="b0_1")
+
+print(bs.results_to_dataframe(seq, results))
+bvals, btensors = bs.results_to_arrays(results)  # s/mm²
+bs.export_b_values(results, ".", "results")       # results.bval
+bs.export_b_tensors(results, ".", "results")      # results.btens
+```
+
+Use labels such as `b0_1`, `b0_2`, and `b0_3` for b0 waveforms. Replace the
+filename and reference label with those in your data. Columns are
+automatically grouped by their common prefix, or may be selected explicitly with
+`columns={"label": ("first_X", "first_Y", "first_Z")}`. Explicit selections
+must also use the required suffixes in x, y, z order. Rename input columns as
+needed before loading. The CSV loader accepts time units `s`, `ms`, or `us` and
+gradient units `T/m`, `mT/m`, or `uT/m`; its dwell time comes from the time
+column. Waveforms from different sources can be used if their columns, units,
+and timing information are specified correctly.
+
+For arrays, `compute_b(gwf, dt, ...)` accepts an `(n_samples, 3)` array in
+T/m and a dwell time in seconds. Its `B` matrix and `b` value are in s/m²;
+`results_to_arrays` and the export functions default to s/mm². The six tensor
+components in `.btens` are ordered `xx yy zz sqrt(2)*xy sqrt(2)*xz sqrt(2)*yz`
+in the input axis frame.
+
+An imaging-only reference enables the `B_img`, `B_diff`, and `B_cross` split.
+This split assumes the reference represents the imaging gradients of the
+waveform being analyzed.
+
+## Timing and validation
+
+The calculator can estimate the excitation, refocusing, and echo times.
+Alternatively, pass `t_exc`, `t180`, and `te` in seconds from the start of the
+loaded array to `compute_b` or `compute_b_set`. You can also supply an RF
+marker array (`rf`, positive before and negative after refocusing) or help
+identify the excitation block with `t_slice_start` and `t_slice_end`. When
+using an imaging-only reference, `compute_b_set` uses it to estimate excitation
+time by default.
+
+Automatic timing detection relies on assumptions about gradient balance and a
+roughly symmetric echo; it may not identify the correct events for every
+sequence. Check the detected timings against the sequence and inspect
+`result.q_end` and `bs.plot_timings(...)`. Supply known timings explicitly
+when detection is ambiguous. `te` is the echo time measured from the beginning
+of the array, whereas `result.timings.TE` is measured from excitation.
+
+See `demo_bvalue_from_sequence.py` for a complete example. Supply a compatible
+CSV and adjust the path and waveform labels before running it. The
+`gradient-arrays/` directory is Git-ignored and not included in the repository.
+
+## Citation
+
+If you use this software, please cite:
+
+Rashid IA, Szczepankiewicz F, Gunnlaugsson A, Olsson LE, Brynolfsson P.
+Effect of inaccurate b-values from imaging gradients on intravoxel incoherent
+motion. *Magnetic Resonance in Medicine*. 2025;94(4):1514-1528.
+[doi:10.1002/mrm.30579](https://doi.org/10.1002/mrm.30579).
+
+Machine-readable citation metadata is provided in [CITATION.cff](CITATION.cff).
+
+## License
+
+This project is distributed under the [BSD 3-Clause License](LICENSE).
