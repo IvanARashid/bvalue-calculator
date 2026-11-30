@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from dMRItools.bvalue_from_sequence import find_axis_columns, load_sequence_csv
+from dMRItools.bvalue_from_sequence import Timings, compute_b, find_axis_columns, load_sequence_csv
 
 
 class SequenceColumnTests(unittest.TestCase):
@@ -48,6 +48,33 @@ class SequenceColumnTests(unittest.TestCase):
             with self.subTest(columns=columns):
                 with self.assertRaisesRegex(ValueError, "_X, _Y, _Z"):
                     load_sequence_csv(self.path, columns={"scan": columns})
+
+    def test_explicit_dwell_time_matches_time_column(self):
+        self.write_csv(["time", "scan_Z", "scan_X", "scan_Y"])
+        seq = load_sequence_csv(self.path, time_col="time", dt=4e-6)
+        self.assertEqual(seq.dt, 4e-6)
+        with self.assertRaisesRegex(ValueError, "spacing does not match"):
+            load_sequence_csv(self.path, time_col="time", dt=10e-6)
+
+    def test_missing_time_column_uses_supplied_dwell_time(self):
+        with self.path.open("w", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(["scan_X", "scan_Y", "scan_Z"])
+            writer.writerows([[1, 0, 0]] * 5)
+        with self.assertRaisesRegex(ValueError, "dt is required"):
+            load_sequence_csv(self.path, time_col=False)
+        values = []
+        for dt in (4e-6, 10e-6):
+            seq = load_sequence_csv(self.path, time_col=False, dt=dt)
+            np.testing.assert_allclose(seq.t, np.arange(5) * dt)
+            values.append(compute_b(seq["scan"], dt, timings=Timings(0, 2 * dt, 4 * dt)).b)
+        self.assertAlmostEqual(values[1] / values[0], (10 / 4) ** 3)
+
+    def test_invalid_dwell_time_is_rejected(self):
+        self.write_csv(["time", "scan_Z", "scan_X", "scan_Y"])
+        for dt in (0, -1, float("nan"), float("inf")):
+            with self.subTest(dt=dt), self.assertRaisesRegex(ValueError, "finite positive"):
+                load_sequence_csv(self.path, dt=dt)
 
 
 if __name__ == "__main__":
