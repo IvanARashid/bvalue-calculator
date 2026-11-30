@@ -52,7 +52,7 @@ t_us,b0_1_X,b0_1_Y,b0_1_Z,b500_dir1_X,b500_dir1_Y,b500_dir1_Z
 
 - The leftmost column is time; here `t_us` is in microseconds, with a 6.4 µs
   spacing. Use a strictly increasing, uniformly sampled time axis with at least
-  two rows, and set `time_unit` and `dt` to match your data.
+  two rows, and set `time_unit` and `dt` to match your data. I recommend using the time spacing your vendor uses.
 - Each waveform has three numeric gradient columns with a common label and
   **uppercase** `_X`, `_Y`, and `_Z` suffixes. Every row contains the
   simultaneous gradient amplitudes at that time, in the chosen `grad_unit`;
