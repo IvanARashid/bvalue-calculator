@@ -5,6 +5,8 @@ I wrote for the manuscript cited below. The original code was 100% human for res
 # b-value calculator
 
 Calculate diffusion MRI b-values and b-tensors from sampled gradient waveforms.
+The calculator is intended for single-refocused spin-echo sequences, not
+sequences with multiple 180-degree refocusing pulses.
 The calculation includes all supplied gradients between spin excitation and the
 echo, including imaging gradients and their cross-terms with diffusion gradients.
 It follows Eq. (2) of the paper cited below:
@@ -32,7 +34,7 @@ Matplotlib. SciPy is also included for the older `dMRItools/waveforms.py` tools.
 
 ## Calculating from a CSV
 
-Supply a CSV with a time column and three gradient columns per waveform. The
+Supply a CSV with three gradient columns per waveform. The
 column names must end in `_X`, `_Y`, and `_Z` for the x, y, and z
 axes, respectively. For example, with a matching imaging-only b0 waveform:
 
@@ -44,6 +46,7 @@ seq = bs.load_sequence_csv(
     time_col="t_us",
     time_unit="us",
     grad_unit="mT/m",
+    dt=6.4e-6,  # dwell time in seconds; change to match your data
 )
 results = bs.compute_b_set(seq, reference="b0_1")
 
@@ -59,9 +62,13 @@ automatically grouped by their common prefix, or may be selected explicitly with
 `columns={"label": ("first_X", "first_Y", "first_Z")}`. Explicit selections
 must also use the required suffixes in x, y, z order. Rename input columns as
 needed before loading. The CSV loader accepts time units `s`, `ms`, or `us` and
-gradient units `T/m`, `mT/m`, or `uT/m`; its dwell time comes from the time
-column. Waveforms from different sources can be used if their columns, units,
-and timing information are specified correctly.
+gradient units `T/m`, `mT/m`, or `uT/m`. Set `dt` to the dwell time in seconds
+(for example, `4e-6`, `6.4e-6`, or `10e-6`). If the CSV has a time column,
+its sample spacing must match `dt` within 0.1%. You can omit `dt` to infer it
+from the time column. If there is no time column, use `time_col=False` and
+provide `dt`; the first sample is then at time zero. Waveforms from different
+sources can be used if their columns, units, and timing information are
+specified correctly.
 
 For arrays, `compute_b(gwf, dt, ...)` accepts an `(n_samples, 3)` array in
 T/m and a dwell time in seconds. Its `B` matrix and `b` value are in s/m²;
@@ -90,6 +97,19 @@ sequence. Check the detected timings against the sequence and inspect
 `result.q_end` and `bs.plot_timings(...)`. Supply known timings explicitly
 when detection is ambiguous. `te` is the echo time measured from the beginning
 of the array, whereas `result.timings.TE` is measured from excitation.
+
+The calculator warns when the echo differs from `2 * t180 - t_exc` by more
+than 1 ms, when the echo search reaches its window boundary or contains no
+samples, or when residual
+`|q|` at the echo exceeds 100 rad/m. The latter is a provisional threshold:
+the provided sample waveforms have residuals below approximately 7.1 rad/m,
+but acceptable residuals depend on the acquisition and application. Set
+`timing_tolerance` (seconds) and `q_tolerance` (rad/m) on `compute_b` or
+`compute_b_set` to adjust the warning limits; both must be finite and
+non-negative. Because the automatic echo search is centered on the symmetric
+time, the asymmetry warning is not an independent check of an automatically
+detected echo. Warnings do not invalidate or correct the result, and a
+symmetric echo is not proof of correct timing.
 
 See `demo_bvalue_from_sequence.py` for a complete example. Supply a compatible
 CSV and adjust the path and waveform labels before running it. The
