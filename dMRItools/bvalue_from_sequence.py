@@ -24,6 +24,7 @@ Units: gradients in T/m internally (CSV import converts from mT/m), time in seco
 b-values in s/m^2 internally (``bunit='s/mm2'`` is the default for the public export helpers).
 """
 from dataclasses import dataclass, field
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -92,7 +93,7 @@ def _uniform_time_axis(t, values, rtol=1e-3):
 
 
 def load_sequence_csv(path, columns=None, time_col=None, time_unit="us", grad_unit="mT/m",
-                      *, rf_col=None, select=None, t_start=None,
+                      *, dt=None, rf_col=None, select=None, t_start=None,
                       t_stop=None):
     """Load gradient waveforms from a CSV file.
 
@@ -104,17 +105,32 @@ def load_sequence_csv(path, columns=None, time_col=None, time_unit="us", grad_un
             * list of ``(col_x, col_y, col_z)`` tuples (the label is the x column name).
             Selected columns must end in ``_X``, ``_Y``, ``_Z``, respectively.
         time_col: name or index of the time column. None: first column.
-        time_unit: unit of the time column ('s', 'ms', 'us'). If the file has no time column
-            pass ``time_col=False`` and use ``dt`` via :func:`SequenceSet` afterwards.
+            False: no time column; supply ``dt``.
+        time_unit: unit of the time column ('s', 'ms', 'us').
         grad_unit: 'T/m', 'mT/m' or 'uT/m'.
+        dt: optional dwell time in seconds. If a time column is present, its spacing
+            must match dt within 0.1%; otherwise dt is inferred from that column.
         rf_col: optional column holding the 1 / -1 refocusing marker.
         select: optional list of labels (or a callable label -> bool) to keep after grouping.
         t_start, t_stop: optional crop in seconds. NOTE: crop must keep the excitation; times
             used later are relative to the cropped array.
     """
     df = pd.read_csv(path)
-    tcol = df.columns[0] if time_col is None else (df.columns[time_col] if isinstance(time_col, int) else time_col)
-    t = df[tcol].to_numpy(float) * _TIME_UNITS[time_unit]
+    if dt is not None:
+        dt = float(dt)
+        if not np.isfinite(dt) or dt <= 0:
+            raise ValueError("dt must be a finite positive dwell time in seconds.")
+    if time_col is False:
+        if dt is None:
+            raise ValueError("dt is required when the CSV has no time column.")
+        t = np.arange(len(df)) * dt
+    else:
+        tcol = df.columns[0] if time_col is None else (df.columns[time_col] if isinstance(time_col, int) else time_col)
+        t = df[tcol].to_numpy(float) * _TIME_UNITS[time_unit]
+    if len(t) < 2 or not np.all(np.isfinite(t)) or np.any(np.diff(t) <= 0):
+        raise ValueError("The time axis must contain at least two finite, strictly increasing samples.")
+    if dt is not None and time_col is not False and np.any(np.abs(np.diff(t) - dt) > 1e-3 * dt):
+        raise ValueError("The time column spacing does not match dt within 0.1%.")
 
     if columns is None:
         columns = find_axis_columns(df.columns)
@@ -142,13 +158,14 @@ def load_sequence_csv(path, columns=None, time_col=None, time_unit="us", grad_un
     stacked = np.stack(arrays, axis=0)  # (n, N, 3)
     rf = df[rf_col].to_numpy(float) if rf_col is not None else None
 
-    dt, flat = _uniform_time_axis(t, stacked.transpose(1, 0, 2).reshape(len(t), -1))
-    if flat.shape[0] != len(t):
-        stacked = flat.reshape(-1, len(labels), 3).transpose(1, 0, 2)
-        if rf is not None:
-            t_new = np.arange(t[0], t[-1] + 0.5 * dt, dt)
-            rf = np.sign(np.interp(t_new, t, rf))
-        t = np.arange(t[0], t[-1] + 0.5 * dt, dt)
+    if dt is None:
+        dt, flat = _uniform_time_axis(t, stacked.transpose(1, 0, 2).reshape(len(t), -1))
+        if flat.shape[0] != len(t):
+            stacked = flat.reshape(-1, len(labels), 3).transpose(1, 0, 2)
+            if rf is not None:
+                t_new = np.arange(t[0], t[-1] + 0.5 * dt, dt)
+                rf = np.sign(np.interp(t_new, t, rf))
+            t = np.arange(t[0], t[-1] + 0.5 * dt, dt)
     if t_start is not None or t_stop is not None:
         m = np.ones(len(t), bool)
         if t_start is not None:
@@ -359,7 +376,19 @@ def detect_timings(gwf, dt, slice_axis=2, t_slice_start=None, t_exc=None, t180=N
             info["t180_candidates"] = cands
             info["t180_scores"] = np.array(scores)
     if te is None:
-        te, qres = refine_te(gwf, dt, t_exc, t180, 2 * t180 - t_exc, te_window)
+        te0 = 2 * t180 - t_exc
+        te, _ = refine_te(gwf, dt, t_exc, t180, te0, te_window)
+        t_all = np.arange(gwf.shape[0]) * dt
+        lo = max(te0 - te_window, t180 + dt)
+        hi = min(te0 + te_window, t_all[-1])
+        first = np.searchsorted(t_all, lo)
+        last = np.searchsorted(t_all, hi, side="right") - 1
+        if first > last:
+            warnings.warn("No samples in the echo search window; supply te explicitly.",
+                          stacklevel=2)
+        elif te == t_all[first] or te == t_all[last]:
+            warnings.warn("The echo search reached a window boundary; verify te.",
+                          stacklevel=2)
         info["te_source"] = "min |q| near 2*t180 - t_exc"
     info["te_nominal"] = 2 * t180 - t_exc
     return Timings(t_exc=float(t_exc), t180=float(t180), te=float(te), slice_axis=slice_axis, info=info)
@@ -382,7 +411,8 @@ class BResult:
         return btensor_to_vector(self.B)
 
 
-def compute_b(gwf, dt, timings=None, **detect_kwargs):
+def compute_b(gwf, dt, timings=None, *, timing_tolerance=1e-3, q_tolerance=100.0,
+              warning_label=None, **detect_kwargs):
     """b-tensor of one waveform (N, 3) in T/m, Eq. (2) of the paper.
 
     Args:
@@ -390,17 +420,36 @@ def compute_b(gwf, dt, timings=None, **detect_kwargs):
         dt: dwell time in s.
         timings: a :class:`Timings`; auto-detected from `gwf` (see :func:`detect_timings`,
             kwargs are forwarded) when None.
+        timing_tolerance: maximum echo asymmetry in seconds before warning.
+        q_tolerance: maximum residual |q| at the echo in rad/m before warning.
+        warning_label: optional waveform name included in warnings.
     """
     if "gwf_ref" in detect_kwargs:
         raise TypeError("compute_b no longer accepts gwf_ref or decomposes the b-tensor.")
+    if not np.isfinite(timing_tolerance) or timing_tolerance < 0:
+        raise ValueError("timing_tolerance must be finite and non-negative.")
+    if not np.isfinite(q_tolerance) or q_tolerance < 0:
+        raise ValueError("q_tolerance must be finite and non-negative.")
     gwf = np.asarray(gwf, float)
     if timings is None:
         timings = detect_timings(gwf, dt, **detect_kwargs)
     t, q = effective_q(gwf, dt, timings.t_exc, timings.t180, timings.te)
+    prefix = f"Waveform {warning_label!r}: " if warning_label is not None else ""
+    asymmetry = abs(timings.te - 2 * timings.t180 + timings.t_exc)
+    if asymmetry > timing_tolerance:
+        warnings.warn(f"{prefix}echo timing differs from a symmetric spin echo by "
+                      f"{asymmetry * 1e3:.3f} ms (tolerance {timing_tolerance * 1e3:.3f} ms).",
+                      stacklevel=2)
+    q_norm = np.linalg.norm(q[-1])
+    if q_norm > q_tolerance:
+        warnings.warn(f"{prefix}residual |q| at TE is {q_norm:.3f} rad/m "
+                      f"(tolerance {q_tolerance:.3f} rad/m); verify the timings and waveform.",
+                      stacklevel=2)
     return BResult(B=_integrate_outer(t, q), timings=timings, q_end=q[-1])
 
 
-def compute_b_set(seq, reference=None, timings_from="auto", **detect_kwargs):
+def compute_b_set(seq, reference=None, timings_from="auto", *, timing_tolerance=1e-3,
+                  q_tolerance=100.0, **detect_kwargs):
     """Compute b for every waveform of a :class:`SequenceSet`.
 
     Args:
@@ -410,6 +459,8 @@ def compute_b_set(seq, reference=None, timings_from="auto", **detect_kwargs):
             takes only t_exc from the reference (t180/TE per waveform); 'reference' reuses all
             timings of the reference (or of the first waveform) for every waveform; 'auto'
             (default) is 'reference_exc' if a reference is given, else 'each'.
+        timing_tolerance: maximum echo asymmetry in seconds before warning.
+        q_tolerance: maximum residual |q| at the echo in rad/m before warning.
         detect_kwargs: forwarded to :func:`detect_timings` (slice_axis, t_slice_start, t_exc,
             t180, te, rf, ...). If the SequenceSet has an `rf` marker it is used automatically.
 
@@ -428,14 +479,18 @@ def compute_b_set(seq, reference=None, timings_from="auto", **detect_kwargs):
     shared = None
     if timings_from == "reference":
         shared = detect_timings(gref if gref is not None else seq.gwf[0], seq.dt, **detect_kwargs)
-        return [compute_b(g, seq.dt, timings=shared) for g in seq.gwf]
+        return [compute_b(g, seq.dt, timings=shared, timing_tolerance=timing_tolerance,
+                          q_tolerance=q_tolerance, warning_label=seq.names[i])
+                for i, g in enumerate(seq.gwf)]
     if timings_from == "reference_exc" and detect_kwargs.get("t_exc") is None:
         # diffusion lobes often follow the rewinder directly, so t_exc is taken from the reference
         kw = {k: v for k, v in detect_kwargs.items() if k in ("slice_axis", "t_slice_start", "gap", "t_slice_end")}
         detect_kwargs["t_exc"] = detect_excitation_time(gref, seq.dt, **kw)[0]
     elif timings_from not in ("each", "reference_exc"):
         raise ValueError("timings_from must be 'auto', 'each', 'reference_exc' or 'reference'.")
-    return [compute_b(g, seq.dt, **detect_kwargs) for g in seq.gwf]
+    return [compute_b(g, seq.dt, timing_tolerance=timing_tolerance, q_tolerance=q_tolerance,
+                      warning_label=seq.names[i], **detect_kwargs)
+            for i, g in enumerate(seq.gwf)]
 
 
 def results_to_arrays(results, bunit="s/mm2"):
