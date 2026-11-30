@@ -76,6 +76,15 @@ class SequenceColumnTests(unittest.TestCase):
             with self.subTest(dt=dt), self.assertRaisesRegex(ValueError, "finite positive"):
                 load_sequence_csv(self.path, dt=dt)
 
+    def test_published_template_loads_and_calculates_with_explicit_timings(self):
+        path = Path(__file__).resolve().parents[1] / "examples" / "sequence_template.csv"
+        seq = load_sequence_csv(path, time_col="t_us", time_unit="us",
+                                grad_unit="mT/m", dt=6.4e-6)
+        self.assertEqual(seq.names, ["b0_1", "b150_dir1", "b500_dir1", "b500_dir2"])
+        timings = Timings(t_exc=6.4e-6, t180=25.6e-6, te=44.8e-6)
+        for waveform in seq.gwf:
+            self.assertEqual(compute_b(waveform, seq.dt, timings=timings).b, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

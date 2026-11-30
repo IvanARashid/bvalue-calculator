@@ -34,9 +34,58 @@ which are not distributed with this repository.
 
 ## Calculating from a CSV
 
-Supply a CSV with three gradient columns per waveform. The
-column names must end in `_X`, `_Y`, and `_Z` for the x, y, and z
-axes, respectively. For example, with a matching imaging-only b0 waveform:
+### CSV structure
+
+Use [the CSV template](examples/sequence_template.csv) as a starting point.
+It contains only zeros and is **not a real acquisition**. Replace the gradient
+values and extend the rows to cover the full sequence; do not use its zero
+waveforms to estimate timing or interpret a b-value.
+
+Create a comma-separated file with a header row and one row per time sample:
+
+```csv
+t_us,b0_1_X,b0_1_Y,b0_1_Z,b500_dir1_X,b500_dir1_Y,b500_dir1_Z
+0,0,0,0,0,0,0
+6.4,0,0,0,0,0,0
+12.8,0,0,0,0,0,0
+```
+
+- The leftmost column is time; here `t_us` is in microseconds, with a 6.4 µs
+  spacing. Use a strictly increasing, uniformly sampled time axis with at least
+  two rows, and set `time_unit` and `dt` to match your data.
+- Each waveform has three numeric gradient columns with a common label and
+  **uppercase** `_X`, `_Y`, and `_Z` suffixes. Every row contains the
+  simultaneous gradient amplitudes at that time, in the chosen `grad_unit`;
+  use zero where an axis has no gradient. All waveforms share the time axis.
+- A waveform is one acquisition's complete X/Y/Z gradient history, not separate
+  diffusion and imaging contributions. Include all relevant gradients from
+  excitation through the echo, and include earlier samples if needed to identify
+  excitation. Data outside that interval may also be present.
+- Add or remove complete X/Y/Z groups for different b-values, directions, or b0
+  acquisitions. Labels such as `b0_1`, `b0_2`, and `b500_dir1` are examples;
+  their prefixes are not used to calculate the b-value. A b0 reference is
+  optional and must be present in the file if selected.
+
+The template can be loaded and processed with **illustrative, explicitly
+supplied** timings (the result is zero, because every gradient is zero):
+
+```python
+from dMRItools import bvalue_from_sequence as bs
+
+seq = bs.load_sequence_csv(
+    "examples/sequence_template.csv", time_col="t_us",
+    time_unit="us", grad_unit="mT/m", dt=6.4e-6,
+)
+results = bs.compute_b_set(seq, t_exc=6.4e-6, t180=25.6e-6, te=44.8e-6)
+```
+
+These illustrative times are seconds from the first row, not measurements.
+For real data, supply actual timing information or verify the automatic
+detection as described below.
+
+### Loading and calculating
+
+For example, with a real CSV and a matching imaging-only b0 waveform:
 
 ```python
 from dMRItools import bvalue_from_sequence as bs
@@ -56,8 +105,7 @@ bs.export_b_values(results, ".", "results")       # results.bval
 bs.export_b_tensors(results, ".", "results")      # results.btens
 ```
 
-Use labels such as `b0_1`, `b0_2`, and `b0_3` for b0 waveforms. Replace the
-filename and reference label with those in your data. Columns are
+Replace the filename and reference label with those in your data. Columns are
 automatically grouped by their common prefix, or may be selected explicitly with
 `columns={"label": ("first_X", "first_Y", "first_Z")}`. Explicit selections
 must also use the required suffixes in x, y, z order. Rename input columns as
@@ -68,7 +116,8 @@ its sample spacing must match `dt` within 0.1%. You can omit `dt` to infer it
 from the time column. If there is no time column, use `time_col=False` and
 provide `dt`; the first sample is then at time zero. Waveforms from different
 sources can be used if their columns, units, and timing information are
-specified correctly.
+specified correctly. Times supplied for the calculation are relative to the
+first loaded sample, even if the CSV time column starts at a nonzero value.
 
 For arrays, `compute_b(gwf, dt, ...)` accepts an `(n_samples, 3)` array in
 T/m and a dwell time in seconds. Its `B` matrix and `b` value are in s/m²;
