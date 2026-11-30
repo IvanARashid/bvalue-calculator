@@ -5,8 +5,7 @@ I wrote for the manuscript cited below. The original code was 100% human for res
 # b-value calculator
 
 Calculate diffusion MRI b-values and b-tensors from sampled gradient waveforms.
-The calculator is intended for single-refocused spin-echo sequences, not
-sequences with multiple 180-degree refocusing pulses.
+The calculator is intended for single-refocused spin-echo sequences.
 The calculation includes all supplied gradients between spin excitation and the
 echo, including imaging gradients and their cross-terms with diffusion gradients.
 It follows Eq. (2) of the paper cited below:
@@ -30,7 +29,8 @@ python -m pip install -r requirements.txt
 ```
 
 The new calculator uses NumPy and pandas; its optional plotting helper uses
-Matplotlib. SciPy is also included for the older `dMRItools/waveforms.py` tools.
+Matplotlib. SciPy is also included for the older `dMRItools/waveforms.py` tools,
+which are not distributed with this repository.
 
 ## Calculating from a CSV
 
