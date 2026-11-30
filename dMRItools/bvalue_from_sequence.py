@@ -372,20 +372,17 @@ def detect_timings(gwf, dt, slice_axis=2, t_slice_start=None, t_exc=None, t180=N
 class BResult:
     B: np.ndarray            # total b-tensor (3x3), s/m^2
     timings: Timings
-    B_img: np.ndarray = None   # only when a reference (imaging-only) waveform is given
-    B_diff: np.ndarray = None
-    B_cross: np.ndarray = None
     q_end: np.ndarray = None   # q_eff at TE (rad/m); ~0 for a sane echo
 
     @property
     def b(self):
         return float(np.trace(self.B))
 
-    def bvec6(self, which="B"):
-        return btensor_to_vector(getattr(self, which))
+    def bvec6(self):
+        return btensor_to_vector(self.B)
 
 
-def compute_b(gwf, dt, timings=None, gwf_ref=None, **detect_kwargs):
+def compute_b(gwf, dt, timings=None, **detect_kwargs):
     """b-tensor of one waveform (N, 3) in T/m, Eq. (2) of the paper.
 
     Args:
@@ -393,20 +390,14 @@ def compute_b(gwf, dt, timings=None, gwf_ref=None, **detect_kwargs):
         dt: dwell time in s.
         timings: a :class:`Timings`; auto-detected from `gwf` (see :func:`detect_timings`,
             kwargs are forwarded) when None.
-        gwf_ref: optional imaging-only waveform (e.g. the b0 acquisition of the same sequence).
-            Used to split B into B_img, B_diff (gwf - gwf_ref) and the cross term B_cross.
     """
+    if "gwf_ref" in detect_kwargs:
+        raise TypeError("compute_b no longer accepts gwf_ref or decomposes the b-tensor.")
     gwf = np.asarray(gwf, float)
     if timings is None:
         timings = detect_timings(gwf, dt, **detect_kwargs)
     t, q = effective_q(gwf, dt, timings.t_exc, timings.t180, timings.te)
-    res = BResult(B=_integrate_outer(t, q), timings=timings, q_end=q[-1])
-    if gwf_ref is not None:
-        _, q_ref = effective_q(np.asarray(gwf_ref, float), dt, timings.t_exc, timings.t180, timings.te)
-        res.B_img = _integrate_outer(t, q_ref)
-        res.B_diff = _integrate_outer(t, q - q_ref)
-        res.B_cross = res.B - res.B_img - res.B_diff
-    return res
+    return BResult(B=_integrate_outer(t, q), timings=timings, q_end=q[-1])
 
 
 def compute_b_set(seq, reference=None, timings_from="auto", **detect_kwargs):
@@ -414,8 +405,7 @@ def compute_b_set(seq, reference=None, timings_from="auto", **detect_kwargs):
 
     Args:
         seq: SequenceSet.
-        reference: label / index of an imaging-only waveform (typically the b0) to enable the
-            B_img / B_diff / B_cross split.
+        reference: label / index of a waveform (typically a b0) used for timing detection.
         timings_from: 'each' detects t_exc, t180 and TE for every waveform; 'reference_exc'
             takes only t_exc from the reference (t180/TE per waveform); 'reference' reuses all
             timings of the reference (or of the first waveform) for every waveform; 'auto'
@@ -438,14 +428,14 @@ def compute_b_set(seq, reference=None, timings_from="auto", **detect_kwargs):
     shared = None
     if timings_from == "reference":
         shared = detect_timings(gref if gref is not None else seq.gwf[0], seq.dt, **detect_kwargs)
-        return [compute_b(g, seq.dt, timings=shared, gwf_ref=gref) for g in seq.gwf]
+        return [compute_b(g, seq.dt, timings=shared) for g in seq.gwf]
     if timings_from == "reference_exc" and detect_kwargs.get("t_exc") is None:
         # diffusion lobes often follow the rewinder directly, so t_exc is taken from the reference
         kw = {k: v for k, v in detect_kwargs.items() if k in ("slice_axis", "t_slice_start", "gap", "t_slice_end")}
         detect_kwargs["t_exc"] = detect_excitation_time(gref, seq.dt, **kw)[0]
     elif timings_from not in ("each", "reference_exc"):
         raise ValueError("timings_from must be 'auto', 'each', 'reference_exc' or 'reference'.")
-    return [compute_b(g, seq.dt, gwf_ref=gref, **detect_kwargs) for g in seq.gwf]
+    return [compute_b(g, seq.dt, **detect_kwargs) for g in seq.gwf]
 
 
 def results_to_arrays(results, bunit="s/mm2"):
@@ -479,9 +469,6 @@ def results_to_dataframe(seq_or_names, results, bunit="s/mm2"):
         row = {"name": n, "b": r.b * s}
         row.update({k: v * s for k, v in zip(["Bxx", "Byy", "Bzz", "Bxy", "Bxz", "Byz"],
                                              [r.B[0, 0], r.B[1, 1], r.B[2, 2], r.B[0, 1], r.B[0, 2], r.B[1, 2]])})
-        if r.B_img is not None:
-            row.update({"b_img": np.trace(r.B_img) * s, "b_diff": np.trace(r.B_diff) * s,
-                        "b_cross": np.trace(r.B_cross) * s})
         row.update({"t_exc_ms": r.timings.t_exc * 1e3, "t180_ms": r.timings.t180 * 1e3,
                     "te_ms": r.timings.te * 1e3, "TE_ms": r.timings.TE * 1e3})
         rows.append(row)

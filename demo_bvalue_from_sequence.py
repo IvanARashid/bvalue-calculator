@@ -12,15 +12,14 @@ csv = Path("gradient-arrays") / "mpf_3T_ingenia_1slice_Norev_z_directions_6.4us.
 # time_col / time_unit / grad_unit describe the file (here t_us in us, gradients in mT/m).
 seq = bs.load_sequence_csv(csv, time_col="t_us", time_unit="us", grad_unit="mT/m")
 
-# The b0 acquisition contains only imaging gradients. Using it as `reference` gives the
-# excitation time and enables the split B = B_img + B_diff + B_cross.
+# Use a b0 acquisition as `reference` to help determine the excitation time.
 # Other inputs if the auto-detection needs help (all in seconds from the array start):
 #   slice_axis=2, t_slice_start=..., t_slice_end=..., t_exc=..., t180=..., te=...,
 #   rf=<array of 1 / -1 around the 180 pulse>
 results = bs.compute_b_set(seq, reference="b0_2")
 
 df = bs.results_to_dataframe(seq, results)
-print(df[["name", "b", "b_img", "b_diff", "b_cross", "t_exc_ms", "t180_ms", "te_ms"]].round(3))
+print(df[["name", "b", "t_exc_ms", "t180_ms", "te_ms"]].round(3))
 
 # Check the timings visually: |q_eff| should be near zero at TE.
 i = seq.names.index("b500_dir1")

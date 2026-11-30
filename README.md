@@ -65,9 +65,10 @@ T/m and a dwell time in seconds. Its `B` matrix and `b` value are in s/m²;
 components in `.btens` are ordered `xx yy zz sqrt(2)*xy sqrt(2)*xz sqrt(2)*yz`
 in the input axis frame.
 
-An imaging-only reference enables the `B_img`, `B_diff`, and `B_cross` split.
-This split assumes the reference represents the imaging gradients of the
-waveform being analyzed.
+Each reported b-value and b-tensor is computed from the full supplied waveform,
+including imaging gradients and cross-terms. The calculator does not report
+separate imaging, diffusion, or cross-term contributions. A b0 waveform is
+reported as its own total b-value.
 
 ## Timing and validation
 
