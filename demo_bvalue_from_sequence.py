@@ -6,11 +6,12 @@ import matplotlib.pyplot as plt
 from dMRItools import bvalue_from_sequence as bs
 
 csv = Path("gradient-arrays") / "mpf_3T_ingenia_1slice_Norev_z_directions_6.4us.csv"
+dt = 6.4e-6  # dwell time in seconds; change for other waveforms
 
 # Gradient columns must end in _X, _Y, _Z. They can also be selected explicitly:
 #   columns={"b500_dir1": ("b500_dir1_X", "b500_dir1_Y", "b500_dir1_Z")}
 # time_col / time_unit / grad_unit describe the file (here t_us in us, gradients in mT/m).
-seq = bs.load_sequence_csv(csv, time_col="t_us", time_unit="us", grad_unit="mT/m")
+seq = bs.load_sequence_csv(csv, time_col="t_us", time_unit="us", grad_unit="mT/m", dt=dt)
 
 # Use a b0 acquisition as `reference` to help determine the excitation time.
 # Other inputs if the auto-detection needs help (all in seconds from the array start):
